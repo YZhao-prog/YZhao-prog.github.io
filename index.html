@@ -204,13 +204,14 @@
 **Previously** · [Splunk](https://www.splunk.com/) (Cisco) · Backend Software Engineer Intern, 2025 & 2026
 
 > 👤 [Bio](#bio) · 💼 [Experience](#experience) · 🔧 [Projects](#projects) · 📄 [Résumé](Yang_Zhao_Resume.pdf)
-> 🐙 [GitHub](https://github.com/YZhao-prog) · 🔗 [LinkedIn](https://linkedin.com/in/yang-zhao-48b12431a)>
+> 🐙 [GitHub](https://github.com/YZhao-prog) · 🔗 [LinkedIn](https://linkedin.com/in/yang-zhao-48b12431a)
+>
 > Boston, MA
 
 *I build database kernels and distributed systems, and love building highly efficient infrastructure.*
 
 - This page doubles as a shell.
-  Try: `bio`, `help`, `tree bin/ | less`.
+  Try: `bio`, `help`, `tree bin/ | less`, `sql`.
 
 Last update: Thu Dec 24 2026</pre></noscript>
 
@@ -248,7 +249,7 @@ Last update: Thu Dec 24 2026</pre></noscript>
 '*I build database kernels and distributed systems, and love building highly efficient infrastructure.*\n' +
 '\n' +
 '- This page doubles as a shell.\n' +
-'  Try: `bio`, `help`, `tree bin/ | less`.\n' +
+'  Try: `bio`, `help`, `tree bin/ | less`, `sql`.\n' +
 '\n' +
 'Last update: Thu Dec 24 2026'
       },
@@ -361,28 +362,45 @@ Last update: Thu Dec 24 2026</pre></noscript>
 '\n' +
 '## commands\n' +
 '\n' +
-'- `ls [dir]`    list a directory (try `ls /bin`)\n' +
+'- `ls [path]`   list a directory (`ls -l /bin`)\n' +
 '- `cat <path>`  print a document (no clear; pipe-friendly)\n' +
 '- `head [path]` first lines (`head -n 5 index`, `cat index | head`)\n' +
 '- `tail [path]` last lines (`tail -n 3 index`)\n' +
-'- `grep <pat>`  filter lines (`cat projects | grep Rust`)\n' +
+'- `grep <pat>`  filter lines (`grep -i rust projects`; also `-v`, `-n`, `-c`)\n' +
+'- `sort`, `uniq` order and collapse lines (`sort -r`, `uniq -c`)\n' +
+'- `wc [path]`   count lines/words/bytes (`wc -l experience`)\n' +
 '- `find [path]` walk the FS (`find /bin -type f`, `find -name projects`)\n' +
 '- `tree [path]` draw the FS as a tree\n' +
 '- `more [path]` page a document or stdin (space/b/q)\n' +
 '- `less [path]` same pager, with PageUp/PageDown\n' +
+'- `sql <query>` query the résumé as tables (`sql` alone lists them)\n' +
+'- `open <name>` open a link in a new tab (`open resume`, `open github`)\n' +
+'- `man <cmd>`   explain a command (`which <cmd>` says where it lives)\n' +
+'- `history`     what you have typed, kept between visits\n' +
+'- `echo`, `date` the usual\n' +
 '- `cd <dir>`    change directory (`cd /bin`, `cd ..`, `cd /`)\n' +
 '- `clear`       clear the screen\n' +
-'- `wc`          count lines/words/bytes from stdin\n' +
 '- `exit`        return to the home page\n' +
 '\n' +
 '## tips\n' +
 '\n' +
 '- Run a page like `bio` to open it (clears the screen).\n' +
-'- Pipes work: `cat experience | wc -l`.\n' +
+'- Pipes and chains work: `cat experience | wc -l`, `cd /bin && ls`.\n' +
 '- Paths: `./projects`, `/help`, `../`.\n' +
-'- History: ↑/↓ or Ctrl-P/N. Cancel: Ctrl-C. Clear: Ctrl-L.'
+'- Tab completes commands and paths.\n' +
+'- History: ↑/↓ or Ctrl-P/N. Cancel: Ctrl-C. Clear: Ctrl-L.\n' +
+'- Any command can be linked: add `#bio` or `#sql show tables` to the address.'
       }
     ];
+
+    // Named targets for `open`, also served as the `links` table in sql.
+    var LINKS = {
+      resume: 'Yang_Zhao_Resume.pdf',
+      github: 'https://github.com/YZhao-prog',
+      linkedin: 'https://linkedin.com/in/yang-zhao-48b12431a',
+      sharkdb: 'https://github.com/YZhao-prog/SharkDB',
+      'raft-kv': 'https://github.com/YZhao-prog/raft-kv'
+    };
 
     function makeStore(docs) {
       var bySlug = {};
@@ -636,6 +654,9 @@ Last update: Thu Dec 24 2026</pre></noscript>
       write: function (s) { this.xterm.write(s.replace(/(?<!\r)\n/g, '\r\n')); },
       print: function (s) { this.write(s + '\n'); },
       clear: function () { this.xterm.clear(); },
+      // Show the start of what was just written, once xterm has drawn it. A
+      // page taller than the window would otherwise open at its last line.
+      toTop: function () { var x = this.xterm; x.write('', function () { x.scrollToTop(); }); },
       fit: function () { this.fitAddon.fit(); },
       focus: function () { this.xterm.focus(); },
       onShellData: function (cb) { this.shellDataCb = cb; },
@@ -661,26 +682,61 @@ Last update: Thu Dec 24 2026</pre></noscript>
       return { register: function (c) { m.set(c.name, c); }, get: function (n) { return m.get(n); }, list: function () { return Array.from(m.values()); } };
     }
     function splitArgs(s) {
-      var out = [], cur = '', q = false;
+      var out = [], cur = '', q = '', open = false;
       for (var i = 0; i < s.length; i++) {
         var ch = s[i];
-        if (ch === '"') { q = !q; continue; }
-        if (!q && /\s/.test(ch)) { if (cur) { out.push(cur); cur = ''; } continue; }
+        if (q) { if (ch === q) { q = ''; } else { cur += ch; } continue; }
+        if (ch === '"' || ch === "'") { q = ch; open = true; continue; }
+        if (/\s/.test(ch)) { if (cur || open) { out.push(cur); cur = ''; open = false; } continue; }
         cur += ch;
       }
-      if (cur) { out.push(cur); }
+      if (cur || open) { out.push(cur); }
+      return out;
+    }
+    // Split on separators that sit outside quotes. Each piece remembers the
+    // separator that ended it, so `a && b || c` keeps its meaning.
+    function splitTop(s, seps) {
+      var out = [], cur = '', q = '';
+      for (var i = 0; i < s.length; i++) {
+        var ch = s[i];
+        if (q) { cur += ch; if (ch === q) { q = ''; } continue; }
+        if (ch === '"' || ch === "'") { q = ch; cur += ch; continue; }
+        var hit = '';
+        for (var k = 0; k < seps.length && !hit; k++) { if (s.substr(i, seps[k].length) === seps[k]) { hit = seps[k]; } }
+        if (hit) { out.push({ text: cur.trim(), sep: hit }); cur = ''; i += hit.length - 1; continue; }
+        cur += ch;
+      }
+      out.push({ text: cur.trim(), sep: '' });
       return out;
     }
     function splitPipes(s) {
-      var out = [], cur = '', q = false;
-      for (var i = 0; i < s.length; i++) {
-        var ch = s[i];
-        if (ch === '"') { q = !q; cur += ch; }
-        else if (ch === '|' && !q) { out.push(cur); cur = ''; }
-        else { cur += ch; }
+      return splitTop(s, ['|']).map(function (x) { return x.text; }).filter(Boolean);
+    }
+    // Edit distance where swapping two neighbours costs one, so `sl` is one
+    // step from `ls`. Used for the "did you mean" hint.
+    function editDistance(a, b) {
+      var d = [], i, j;
+      for (i = 0; i <= a.length; i++) { d[i] = [i]; }
+      for (j = 1; j <= b.length; j++) { d[0][j] = j; }
+      for (i = 1; i <= a.length; i++) {
+        for (j = 1; j <= b.length; j++) {
+          d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+          if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) { d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1); }
+        }
       }
-      out.push(cur);
-      return out.map(function (x) { return x.trim(); }).filter(Boolean);
+      return d[a.length][b.length];
+    }
+    // Typed commands survive a reload. Storage can be unavailable (private
+    // mode), in which case history simply lasts for the visit.
+    var HISTORY_KEY = 'yzhao.history', HISTORY_MAX = 200;
+    function loadHistory() {
+      try {
+        var a = JSON.parse(localStorage.getItem(HISTORY_KEY) || '[]');
+        return Array.isArray(a) ? a.filter(function (x) { return typeof x === 'string'; }).slice(-HISTORY_MAX) : [];
+      } catch (e) { return []; }
+    }
+    function saveHistory(list) {
+      try { localStorage.setItem(HISTORY_KEY, JSON.stringify(list.slice(-HISTORY_MAX))); } catch (e) { /* not available */ }
     }
     function resolvePath(p, cwd) {
       var full = p.indexOf('/') === 0 ? p : cwd.replace(/\/$/, '') + '/' + p, parts = [];
@@ -700,8 +756,8 @@ Last update: Thu Dec 24 2026</pre></noscript>
     function Shell(opts) {
       this.term = opts.term; this.registry = opts.registry; this.store = opts.store;
       this.initialCommand = opts.initialCommand;
-      this.cwd = ''; this.curPrompt = ''; this.curWidth = 0;
-      this.buffer = ''; this.cursor = 0; this.history = []; this.histIdx = -1; this.resolveLine = null;
+      this.cwd = ''; this.curPrompt = ''; this.curWidth = 0; this.status = 0; this.typed = false; this.row = 0;
+      this.buffer = ''; this.cursor = 0; this.history = loadHistory(); this.histIdx = -1; this.resolveLine = null;
     }
     Shell.prototype = {
       promptFor: function () {
@@ -712,20 +768,25 @@ Last update: Thu Dec 24 2026</pre></noscript>
         var self = this;
         this.term.onShellData(function (d) { self.onData(d); });
         var loop = function () {
-          self.buffer = ''; self.cursor = 0; self.histIdx = -1;
+          self.buffer = ''; self.cursor = 0; self.histIdx = -1; self.row = 0;
           var p = self.promptFor();
           self.curPrompt = p.text; self.curWidth = p.width;
           self.term.write(self.curPrompt);
-          self.readLine().then(function (line) { return self.execute(line); }).then(loop);
+          self.readLine().then(function (line) {
+            var typed = self.typed; self.typed = false;
+            return self.execute(line, typed);
+          }).then(loop);
         };
         if (this.initialCommand) {
           var p = this.promptFor();
           this.term.write(p.text + this.initialCommand + '\r\n');
-          this.execute(this.initialCommand).then(loop);
+          this.execute(this.initialCommand, false).then(loop);
         } else { loop(); }
       },
       inject: function (line) {
         if (!this.resolveLine) { return; }
+        // Drop anything half-typed, so the command stands on its own line.
+        if (this.buffer) { this.buffer = ''; this.cursor = 0; this.redraw(); }
         this.term.write(line + '\r\n');
         var r = this.resolveLine; this.resolveLine = null; r(line);
       },
@@ -736,41 +797,78 @@ Last update: Thu Dec 24 2026</pre></noscript>
         if (this.isDir(t)) { this.cwd = t; return null; }
         return p + ': not a directory';
       },
+      tools: function () { return this.registry.list().filter(function (c) { return !c.builtin && !c.doc; }); },
       listDir: function (p) {
-        var t = resolvePath(p, this.cwd);
+        var t = resolvePath(p, this.cwd), tools = this.tools();
+        var doc = function (d) { return { name: d.slug, dir: false, mode: '-r--r--r--', size: byteLength(d.body) }; };
+        var bin = function (c) { return { name: c.name, dir: false, mode: '-r-xr-xr-x', size: byteLength(String(c.run)) }; };
         if (t === '') {
-          return [{ name: 'bin', dir: true }].concat(this.store.all().map(function (d) { return { name: d.slug, dir: false }; }));
+          return [{ name: 'bin', dir: true, mode: 'dr-xr-xr-x', size: tools.length }].concat(this.store.all().map(doc));
         }
-        if (t === 'bin') {
-          return this.registry.list().filter(function (c) { return !c.builtin && !c.doc; }).map(function (c) { return { name: c.name, dir: false }; });
-        }
+        if (t === 'bin') { return tools.map(bin); }
         var d = this.store.get(t);
-        return d ? [{ name: d.slug, dir: false }] : null;
+        if (d) { return [doc(d)]; }
+        var c = t.indexOf('bin/') === 0 ? tools.filter(function (x) { return x.name === t.slice(4); })[0] : null;
+        return c ? [bin(c)] : null;
       },
-      execute: function (line) {
+      // Only lines typed at the prompt are remembered — not the page a link
+      // opened, and not the command the site boots with.
+      remember: function (text) {
+        if (this.history[this.history.length - 1] !== text) { this.history.push(text); }
+        if (this.history.length > HISTORY_MAX) { this.history.splice(0, this.history.length - HISTORY_MAX); }
+        saveHistory(this.history);
+      },
+      nearest: function (name) {
+        var best = '', bestD = 3, want = name.toLowerCase();
+        if (want.length < 2) { return ''; }
+        this.registry.list().forEach(function (c) {
+          var d = editDistance(want, c.name);
+          if (d < bestD && d <= Math.max(1, Math.floor(c.name.length / 2))) { best = c.name; bestD = d; }
+        });
+        return best;
+      },
+      // A line is a chain of pipelines joined by `;`, `&&` or `||`.
+      execute: function (line, record) {
         var self = this, text = line.trim();
         if (!text) { return Promise.resolve(); }
-        this.history.push(text);
-        var stages = splitPipes(text);
+        if (record) { this.remember(text); }
         document.title = '~yzhao: ' + text;
-        var stdin = '';
+        var chain = splitTop(text, ['&&', '||', ';']);
+        var step = function (k) {
+          if (k >= chain.length) { return Promise.resolve(); }
+          var sep = k ? chain[k - 1].sep : ';', seg = chain[k].text;
+          var skip = !seg || (sep === '&&' && self.status !== 0) || (sep === '||' && self.status === 0);
+          return (skip ? Promise.resolve() : self.runPipeline(seg)).then(function () { return step(k + 1); });
+        };
+        return step(0);
+      },
+      runPipeline: function (text) {
+        var self = this, stages = splitPipes(text), stdin = '';
         var runStage = function (i) {
           if (i >= stages.length) { return Promise.resolve(); }
-          var argv = splitArgs(stages[i]), name = argv[0], full = resolvePath(name, self.cwd);
+          var argv = splitArgs(stages[i]), name = argv[0] || '', full = resolvePath(name, self.cwd);
           var cmd = self.registry.get(name) || self.registry.get(full) || (full.indexOf('bin/') === 0 ? self.registry.get(full.slice(4)) : undefined);
-          if (!cmd) { self.term.print('command not found: ' + name + ' — try help'); return Promise.resolve(); }
+          if (!cmd) {
+            var near = self.nearest(name);
+            self.term.print('command not found: ' + name + (near ? ' — did you mean ' + near + '?' : ' — try help'));
+            self.status = 127;
+            return Promise.resolve();
+          }
           var last = i === stages.length - 1, captured = '';
           var stdout = last
             ? { write: function (s) { self.term.write(s); }, print: function (s) { self.term.print(s); } }
             : { write: function (s) { captured += s; }, print: function (s) { captured += s + '\n'; } };
           var ctx = {
             term: self.term, store: self.store, stdin: stdin, stdout: stdout, tty: last, cwd: self.cwd,
+            raw: stages[i], status: 0, history: self.history,
+            // Errors go to the terminal, not down the pipe, and fail the command.
+            err: function (msg) { self.term.print(msg); ctx.status = 1; },
             resolve: function (n) { return self.registry.get(n); }, list: function () { return self.registry.list(); },
             chdir: function (p) { return self.chdir(p); }, listDir: function (p) { return self.listDir(p); }
           };
           return Promise.resolve().then(function () { return cmd.run(ctx, argv); })
-            .then(function () { stdin = captured; return runStage(i + 1); },
-                  function (err) { self.term.print('error: ' + String(err)); });
+            .then(function () { self.status = ctx.status; stdin = captured; return runStage(i + 1); },
+                  function (err) { self.status = 1; self.term.print('error: ' + String(err)); });
         };
         return runStage(0);
       },
@@ -779,7 +877,8 @@ Last update: Thu Dec 24 2026</pre></noscript>
         switch (d) {
           case '\r': case '\n': {
             var line = this.buffer;
-            this.term.write('\r\n');
+            this.endLine();
+            this.typed = true;
             var r = this.resolveLine; this.resolveLine = null; r(line);
             break;
           }
@@ -817,8 +916,9 @@ Last update: Thu Dec 24 2026</pre></noscript>
             }
             break;
           }
-          case '\x0c': this.term.write('\x1b[2J\x1b[3J\x1b[H'); this.redraw(); break;
+          case '\x0c': this.term.write('\x1b[2J\x1b[3J\x1b[H'); this.row = 0; this.redraw(); break;
           case '\x03': {
+            this.toEnd();
             this.term.write('^C\r\n');
             var r3 = this.resolveLine; this.resolveLine = null; if (r3) { r3(''); }
             break;
@@ -839,29 +939,69 @@ Last update: Thu Dec 24 2026</pre></noscript>
         var s = this.histIdx === -1 ? '' : this.history[this.histIdx];
         this.buffer = s; this.cursor = s.length; this.redraw();
       },
+      // Completes the word under the cursor. The first word of a pipeline is
+      // a command; later words are paths, unless the command says otherwise.
       complete: function () {
-        var before = this.buffer.slice(0, this.cursor), start = before.lastIndexOf(' ') + 1, word = before.slice(start);
-        var first = start === 0, entries = this.listDir('.') || [], names = new Set(), dirs = new Set();
-        entries.forEach(function (e) { names.add(e.name); if (e.dir) { dirs.add(e.name); } });
-        if (first) { this.registry.list().forEach(function (c) { names.add(c.name); }); }
-        var hits = Array.from(names).filter(function (n) { return n.indexOf(word) === 0; }).sort();
+        var self = this, before = this.buffer.slice(0, this.cursor);
+        var segStart = Math.max(before.lastIndexOf('|'), before.lastIndexOf(';'), before.lastIndexOf('&')) + 1;
+        var start = Math.max(before.lastIndexOf(' ') + 1, segStart), word = before.slice(start);
+        var seg = before.slice(segStart).replace(/^\s+/, ''), first = !/\s/.test(seg), cmd = first ? '' : seg.split(/\s+/)[0];
+        var slash = word.lastIndexOf('/'), dirPart = slash >= 0 ? word.slice(0, slash + 1) : '', base = word.slice(slash + 1);
+        var names = new Set(), dirs = new Set();
+        var commands = function () { self.registry.list().forEach(function (c) { names.add(c.name); }); };
+        if (!dirPart && (cmd === 'man' || cmd === 'which')) { commands(); }
+        else if (!dirPart && cmd === 'open') {
+          Object.keys(LINKS).forEach(function (k) { names.add(k); });
+          this.store.all().forEach(function (d) { names.add(d.slug); });
+        }
+        else if (!dirPart && cmd === 'sql') { sqlWords(this.store).forEach(function (w) { names.add(w); }); }
+        else {
+          if (this.isDir(resolvePath(dirPart || '.', this.cwd))) {
+            (this.listDir(dirPart || '.') || []).forEach(function (e) { names.add(e.name); if (e.dir) { dirs.add(e.name); } });
+          }
+          if (first && !dirPart) { commands(); }
+        }
+        var hits = Array.from(names).filter(function (n) { return n.indexOf(base) === 0; }).sort();
         if (!hits.length) { this.term.write('\x07'); return; }
-        if (hits.length === 1) { this.replaceWord(start, hits[0] + (dirs.has(hits[0]) ? '/' : ' ')); return; }
+        if (hits.length === 1) { this.replaceWord(start, dirPart + hits[0] + (dirs.has(hits[0]) ? '/' : ' ')); return; }
         var cp = commonPrefix(hits);
-        if (cp.length > word.length) { this.replaceWord(start, cp); return; }
-        this.term.write('\r\n' + hits.join('  ') + '\r\n'); this.redraw();
+        if (cp.length > base.length) { this.replaceWord(start, dirPart + cp); return; }
+        var at = this.cursor;
+        this.endLine();
+        this.term.write(hits.join('  ') + '\r\n');
+        this.cursor = at; this.row = 0; this.redraw();
       },
       replaceWord: function (start, text) {
         this.buffer = this.buffer.slice(0, start) + text + this.buffer.slice(this.cursor);
         this.cursor = start + text.length; this.redraw();
       },
+      // The input may wrap over several rows. `row` is the row of the input
+      // the terminal cursor is on, so a redraw can climb back to the first.
       redraw: function () {
-        this.term.write('\r\x1b[0K' + this.curPrompt + this.buffer);
-        var back = strWidth(this.buffer) - strWidth(this.buffer.slice(0, this.cursor));
-        if (back > 0) { this.term.write('\x1b[' + back + 'D'); }
+        var cols = Math.max(1, this.term.cols), total = this.curWidth + strWidth(this.buffer);
+        var out = (this.row > 0 ? '\x1b[' + this.row + 'A' : '') + '\r\x1b[0J' + this.curPrompt + this.buffer;
+        // A row filled to its last column leaves the cursor parked on it;
+        // step onto the next row so the arithmetic below holds.
+        if (total % cols === 0) { out += ' \b'; }
+        this.term.write(out);
+        this.row = Math.floor(total / cols);
+        this.gotoCursor();
       },
       gotoCursor: function () {
-        this.term.write('\x1b[' + (this.curWidth + strWidth(this.buffer.slice(0, this.cursor)) + 1) + 'G');
+        var cols = Math.max(1, this.term.cols), at = this.curWidth + strWidth(this.buffer.slice(0, this.cursor));
+        var row = Math.floor(at / cols), d = row - this.row;
+        this.term.write((d > 0 ? '\x1b[' + d + 'B' : d < 0 ? '\x1b[' + (-d) + 'A' : '') + '\x1b[' + (at % cols + 1) + 'G');
+        this.row = row;
+      },
+      // Put the terminal cursor after the last character of the input, ready
+      // for output to follow it.
+      toEnd: function () { this.cursor = this.buffer.length; this.gotoCursor(); },
+      // Finish the input line. Input that exactly fills its last row has
+      // already moved the cursor onto a fresh one.
+      endLine: function () {
+        this.toEnd();
+        var full = (this.curWidth + strWidth(this.buffer)) % Math.max(1, this.term.cols) === 0;
+        this.term.write(full ? '\r' : '\r\n');
       }
     };
 
@@ -874,13 +1014,24 @@ Last update: Thu Dec 24 2026</pre></noscript>
         run: function (ctx) {
           if (ctx.tty) { ctx.term.write('\x1b[2J\x1b[3J\x1b[H'); }
           ctx.stdout.write(render(doc.body, ctx.term.cols));
+          // Every page but home ends with the other pages as links, so the
+          // site can be read without typing.
+          if (ctx.tty && doc.slug !== 'index') { ctx.stdout.write(navLine(ctx, doc.slug)); }
+          if (ctx.tty) { ctx.term.toTop(); }
         }
       };
+    }
+    function navLine(ctx, here) {
+      var parts = ctx.store.all().map(function (d) {
+        return d.slug === here ? BOLD + d.slug + RESET + STYLE.bullet : osc8(resolveHref('#' + d.slug), d.slug);
+      });
+      return wrapLine(STYLE.bullet + parts.join(' · ') + RESET, ctx.term.cols).join('\n') + '\n\n';
     }
     function docText(ctx, path) {
       var d = ctx.store.get(resolvePath(path, ctx.cwd));
       return d ? render(d.body, ctx.term.cols) : null;
     }
+    function byteLength(s) { return new TextEncoder().encode(s).length; }
     function toLines(s) { var t = /\n$/.test(s) ? s.slice(0, -1) : s; return t === '' ? [] : t.split('\n'); }
     function fromLines(a) { return a.length ? a.join('\n') + '\n' : ''; }
     function parseN(argv) {
@@ -894,21 +1045,41 @@ Last update: Thu Dec 24 2026</pre></noscript>
       }
       return { n: isFinite(n) && n > 0 ? n : 0, files: files };
     }
-    function inputs(ctx, files, who) {
-      if (!files.length) { return [{ name: '(stdin)', text: ctx.stdin }]; }
-      var out = [];
-      files.forEach(function (f) {
-        var t = docText(ctx, f);
-        if (t === null) { ctx.stdout.print(who + ': ' + f + ': no such file'); return; }
-        out.push({ name: f, text: t });
-      });
-      return out;
+    // Single-letter flags, alone or bundled (`-iv`). `bad` is the first one
+    // the command does not take.
+    function parseFlags(argv, allowed) {
+      var flags = {}, rest = [], bad = '';
+      for (var i = 1; i < argv.length; i++) {
+        var a = argv[i];
+        if (!/^-[A-Za-z]+$/.test(a)) { rest.push(a); continue; }
+        a.slice(1).split('').forEach(function (f) {
+          if (allowed.indexOf(f) >= 0) { flags[f] = true; } else if (!bad) { bad = '-' + f; }
+        });
+      }
+      return { flags: flags, rest: rest, bad: bad };
     }
     function isDirPath(p, ctx) { return p === '' || p === 'bin'; }
     function isFilePath(p, ctx) {
       if (p === '' || p === 'bin') { return false; }
       if (ctx.store.get(p)) { return true; }
       return p.indexOf('bin/') === 0 && ctx.list().some(function (c) { return !c.builtin && !c.doc && c.name === p.slice(4); });
+    }
+    // Why a path cannot be read as text.
+    function unreadable(ctx, f) {
+      var p = resolvePath(f, ctx.cwd);
+      if (isDirPath(p, ctx)) { return f + ': is a directory'; }
+      if (isFilePath(p, ctx)) { return f + ': is a program — try man ' + p.slice(4); }
+      return f + ': no such file';
+    }
+    function inputs(ctx, files, who) {
+      if (!files.length) { return [{ name: '', text: ctx.stdin }]; }
+      var out = [];
+      files.forEach(function (f) {
+        var t = docText(ctx, f);
+        if (t === null) { ctx.err(who + ': ' + unreadable(ctx, f)); return; }
+        out.push({ name: f, text: t });
+      });
+      return out;
     }
     function dirEntries(p, ctx) {
       if (p === 'bin') {
@@ -928,13 +1099,469 @@ Last update: Thu Dec 24 2026</pre></noscript>
     function globToRegExp(g) {
       return new RegExp('^' + g.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.') + '$');
     }
+    function whereIs(c) { return c.doc ? '/' + c.name : c.builtin ? 'shell builtin' : '/bin/' + c.name; }
+    // A man page built from the command's own description ("what: usage")
+    // and its optional `more` lines.
+    function manual(c) {
+      var cut = c.description.indexOf(': ');
+      var what = cut < 0 ? c.description : c.description.slice(0, cut), how = cut < 0 ? c.name : c.description.slice(cut + 2);
+      var h = function (s) { return BOLD + STYLE.heading + s + RESET; };
+      var out = [h('NAME'), '    ' + c.name + ' — ' + what, '', h('SYNOPSIS'), '    ' + how];
+      if (c.more) { out.push('', h('DESCRIPTION')); c.more.forEach(function (l) { out.push('    ' + l); }); }
+      out.push('', h('LOCATION'), '    ' + whereIs(c) + (c.doc ? '  (a page — run it to open)' : ''));
+      return out.join('\n') + '\n';
+    }
+
+    // ------------------------------------------------------------------
+    // sql: the résumé as tables. Rows are parsed out of the documents above,
+    // so the pages stay the single source of truth. The engine is a lexer, a
+    // recursive-descent parser and a row-at-a-time executor.
+    // ------------------------------------------------------------------
+    function plainText(md) { return md.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/[*`]/g, ''); }
+    // Split on " · " but keep parenthesised groups whole: "AWS (EC2 · S3)".
+    function splitDots(s) {
+      var out = [], cur = '', depth = 0;
+      String(s || '').split(' · ').forEach(function (part) {
+        cur = cur ? cur + ' · ' + part : part;
+        depth += (part.match(/\(/g) || []).length - (part.match(/\)/g) || []).length;
+        if (depth <= 0) { out.push(cur.trim()); cur = ''; depth = 0; }
+      });
+      if (cur) { out.push(cur.trim()); }
+      return out.filter(Boolean);
+    }
+    // Each "## heading" of a document, with the line under it and its bullets.
+    function sections(store, slug) {
+      var d = store.get(slug), out = [], cur = null;
+      (d ? d.body.split('\n') : []).forEach(function (l) {
+        if (/^## /.test(l)) { cur = { head: l.slice(3).trim(), meta: '', bullets: [] }; out.push(cur); }
+        else if (cur && /^- /.test(l)) { cur.bullets.push(plainText(l.slice(2)).trim()); }
+        else if (cur && l.trim() && !cur.meta && !cur.bullets.length) { cur.meta = l.trim(); }
+      });
+      return out;
+    }
+    var MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+    // "June – September 2026" → ['2026-06', '2026-09']
+    function period(s) {
+      var parts = String(s || '').split(/\s+[–-]\s+/), out = [null, null], year = null;
+      for (var i = Math.min(parts.length, 2) - 1; i >= 0; i--) {
+        var y = /\d{4}/.exec(parts[i]), m = MONTHS.indexOf(parts[i].trim().slice(0, 3).toLowerCase());
+        if (y) { year = y[0]; }
+        if (year) { out[i] = m >= 0 ? year + '-' + ('0' + (m + 1)).slice(-2) : (y ? year : null); }
+      }
+      return out;
+    }
+    var sqlCache = null;
+    function sqlTables(store) {
+      if (sqlCache) { return sqlCache; }
+      var T = {
+        experience: { cols: ['company', 'role', 'location', 'start', 'end'], rows: [] },
+        projects: { cols: ['name', 'kind', 'lang', 'stars'], rows: [] },
+        skills: { cols: ['category', 'skill'], rows: [] },
+        education: { cols: ['school', 'degree', 'location', 'start', 'end', 'gpa'], rows: [] },
+        courses: { cols: ['school', 'course'], rows: [] },
+        highlights: { cols: ['section', 'name', 'year', 'text'], rows: [] },
+        links: { cols: ['name', 'url'], rows: [] }
+      };
+      var yearOf = function (iso) { return iso ? Number(iso.slice(0, 4)) : null; };
+      sections(store, 'experience').forEach(function (s) {
+        var h = s.head.split(' — '), m = splitDots(s.meta), p = period(m[1]), company = plainText(h[0]);
+        T.experience.rows.push({ company: company, role: h[1] || null, location: m[0] || null, start: p[0], end: p[1] });
+        s.bullets.forEach(function (b) { T.highlights.rows.push({ section: 'experience', name: company, year: yearOf(p[1]), text: b }); });
+      });
+      sections(store, 'projects').forEach(function (s) {
+        var h = s.head.split(' — '), name = plainText(h[0]), rest = splitDots(h.slice(1).join(' — ')), stars = null, tags = [];
+        rest.slice(1).forEach(function (x) {
+          var m = /^(\d+) stars?$/.exec(x);
+          if (m) { stars = Number(m[1]); } else { tags.push(x); }
+        });
+        T.projects.rows.push({ name: name, kind: rest[0] || null, lang: tags.join(', ') || null, stars: stars });
+        s.bullets.forEach(function (b) { T.highlights.rows.push({ section: 'projects', name: name, year: null, text: b }); });
+      });
+      var skills = store.get('skills');
+      (skills ? skills.body.split('\n') : []).forEach(function (l) {
+        var m = /^- \*\*([^*]+)\*\* · (.+)$/.exec(l);
+        if (m) { splitDots(m[2]).forEach(function (x) { T.skills.rows.push({ category: m[1], skill: x }); }); }
+      });
+      sections(store, 'education').forEach(function (s) {
+        var h = s.head.split(' — '), m = splitDots(s.meta), gpa = null, when = '';
+        m.slice(1).forEach(function (x) {
+          var g = /^GPA ([\d.]+)/.exec(x);
+          if (g) { gpa = Number(g[1]); } else if (!when) { when = x; }
+        });
+        var p = period(when);
+        T.education.rows.push({ school: h[0], degree: h[1] || null, location: m[0] || null, start: p[0], end: p[1], gpa: gpa });
+        s.bullets.forEach(function (b) { splitDots(b).forEach(function (c) { T.courses.rows.push({ school: h[0], course: c }); }); });
+      });
+      Object.keys(LINKS).forEach(function (k) { T.links.rows.push({ name: k, url: resolveHref(LINKS[k]) }); });
+      sqlCache = T;
+      return T;
+    }
+    function sqlWords(store) {
+      var T = sqlTables(store), seen = {};
+      Object.keys(T).forEach(function (t) { seen[t] = true; T[t].cols.forEach(function (c) { seen[c] = true; }); });
+      return Object.keys(seen);
+    }
+
+    function sqlLex(src) {
+      var toks = [], i = 0, m;
+      while (i < src.length) {
+        var ch = src[i], rest = src.slice(i);
+        if (/\s/.test(ch)) { i++; continue; }
+        if (ch === "'" || ch === '"') {
+          var j = i + 1, val = '';
+          for (;;) {
+            if (j >= src.length) { throw new Error('unterminated string: ' + rest.slice(0, 16)); }
+            if (src[j] === ch) { if (src[j + 1] === ch) { val += ch; j += 2; continue; } break; }
+            val += src[j++];
+          }
+          toks.push({ t: ch === "'" ? 'str' : 'qid', v: val }); i = j + 1; continue;
+        }
+        if ((m = /^\d+(\.\d+)?/.exec(rest))) { toks.push({ t: 'num', v: Number(m[0]) }); i += m[0].length; continue; }
+        if ((m = /^[A-Za-z_][A-Za-z0-9_]*/.exec(rest))) { toks.push({ t: 'id', v: m[0] }); i += m[0].length; continue; }
+        if ((m = /^(<>|!=|<=|>=|[=<>(),*;])/.exec(rest))) { toks.push({ t: 'sym', v: m[0] }); i += m[0].length; continue; }
+        throw new Error('unexpected character: ' + ch);
+      }
+      return toks;
+    }
+    var SQL_RESERVED = /^(SELECT|FROM|WHERE|GROUP|ORDER|BY|LIMIT|AND|OR|NOT|AS|LIKE|IN|IS|NULL|ASC|DESC|DISTINCT)$/;
+    var SQL_AGG = { count: 1, sum: 1, avg: 1, min: 1, max: 1 }, SQL_FN = { lower: 1, upper: 1, length: 1 };
+    function sqlParse(src) {
+      var toks = sqlLex(src), pos = 0;
+      var kw = function (w) { var t = toks[pos]; return !!t && t.t === 'id' && t.v.toUpperCase() === w; };
+      var sym = function (s) { var t = toks[pos]; return !!t && t.t === 'sym' && t.v === s; };
+      var eat = function (ok) { if (ok) { pos++; } return ok; };
+      var fail = function (want) {
+        var t = toks[pos];
+        throw new Error('syntax error ' + (t ? 'near "' + t.v + '"' : 'at end of query') + (want ? ' — expected ' + want : ''));
+      };
+      var need = function (ok, want) { if (!eat(ok)) { fail(want); } };
+      var free = function (t) { return !!t && (t.t === 'qid' || (t.t === 'id' && !SQL_RESERVED.test(t.v.toUpperCase()))); };
+      var ident = function (want) { var t = toks[pos]; if (!free(t)) { fail(want); } pos++; return t.v.toLowerCase(); };
+      var expr;
+      var primary = function () {
+        var t = toks[pos];
+        if (!t) { fail('a value'); }
+        if (t.t === 'num' || t.t === 'str') { pos++; return { k: 'lit', v: t.v }; }
+        if (t.t === 'qid') { pos++; return { k: 'qid', name: t.v }; }
+        if (sym('(')) { pos++; var inner = expr(); need(sym(')'), ')'); return inner; }
+        if (kw('NULL')) { pos++; return { k: 'lit', v: null }; }
+        if (!free(t)) { fail('a value'); }
+        pos++;
+        if (!sym('(')) { return { k: 'col', name: t.v.toLowerCase() }; }
+        pos++;
+        var arg;
+        if (sym('*')) { pos++; arg = { k: 'star' }; } else { arg = expr(); }
+        need(sym(')'), ')');
+        return { k: 'fn', name: t.v.toLowerCase(), arg: arg };
+      };
+      var cmp = function () {
+        var left = primary(), t = toks[pos], neg = false, next = toks[pos + 1];
+        if (t && t.t === 'sym' && /^(=|!=|<>|<|<=|>|>=)$/.test(t.v)) { pos++; return { k: 'cmp', op: t.v === '<>' ? '!=' : t.v, a: left, b: primary() }; }
+        if (kw('IS')) { pos++; neg = eat(kw('NOT')); need(kw('NULL'), 'NULL'); return { k: 'isnull', a: left, neg: neg }; }
+        if (kw('NOT') && next && next.t === 'id' && /^(LIKE|IN)$/i.test(next.v)) { pos++; neg = true; }
+        if (kw('LIKE')) { pos++; return { k: 'like', a: left, b: primary(), neg: neg }; }
+        if (kw('IN')) {
+          pos++; need(sym('('), '(');
+          var list = [primary()];
+          while (eat(sym(','))) { list.push(primary()); }
+          need(sym(')'), ')');
+          return { k: 'in', a: left, list: list, neg: neg };
+        }
+        return left;
+      };
+      var not = function () { return eat(kw('NOT')) ? { k: 'not', a: not() } : cmp(); };
+      var and = function () { var l = not(); while (eat(kw('AND'))) { l = { k: 'and', a: l, b: not() }; } return l; };
+      expr = function () { var l = and(); while (eat(kw('OR'))) { l = { k: 'or', a: l, b: and() }; } return l; };
+
+      var q = { explain: eat(kw('EXPLAIN')) };
+      if (kw('SHOW')) { pos++; need(kw('TABLES'), 'TABLES'); q.kind = 'show'; }
+      else if (kw('DESCRIBE') || kw('DESC')) { pos++; q.kind = 'describe'; q.table = ident('a table name'); }
+      else {
+        need(kw('SELECT'), 'SELECT');
+        q.kind = 'select'; q.distinct = eat(kw('DISTINCT')); q.items = [];
+        do {
+          if (sym('*')) { pos++; q.items.push({ star: true }); continue; }
+          var e = expr(), alias = null;
+          if (eat(kw('AS'))) { alias = ident('an alias'); } else if (free(toks[pos])) { alias = ident(); }
+          q.items.push({ e: e, alias: alias });
+        } while (eat(sym(',')));
+        need(kw('FROM'), 'FROM');
+        q.table = ident('a table name');
+        if (eat(kw('WHERE'))) { q.where = expr(); }
+        if (eat(kw('GROUP'))) { need(kw('BY'), 'BY'); q.group = []; do { q.group.push(expr()); } while (eat(sym(','))); }
+        if (eat(kw('ORDER'))) {
+          need(kw('BY'), 'BY'); q.order = [];
+          do {
+            var oe = expr(), desc = eat(kw('DESC'));
+            if (!desc) { eat(kw('ASC')); }
+            q.order.push({ e: oe, desc: desc });
+          } while (eat(sym(',')));
+        }
+        if (eat(kw('LIMIT'))) {
+          var n = toks[pos];
+          if (!n || n.t !== 'num') { fail('a number'); }
+          pos++; q.limit = Math.floor(n.v);
+        }
+      }
+      eat(sym(';'));
+      if (pos < toks.length) { fail('the end of the query'); }
+      return q;
+    }
+    function sqlShow(n) {
+      var wrap = function (x, kinds) { return kinds.indexOf(x.k) >= 0 ? '(' + sqlShow(x) + ')' : sqlShow(x); };
+      switch (n.k) {
+        case 'lit': return n.v === null ? 'NULL' : typeof n.v === 'number' ? String(n.v) : "'" + n.v.replace(/'/g, "''") + "'";
+        case 'col': case 'qid': return n.name;
+        case 'star': return '*';
+        case 'fn': return n.name + '(' + sqlShow(n.arg) + ')';
+        case 'cmp': return sqlShow(n.a) + ' ' + n.op + ' ' + sqlShow(n.b);
+        case 'like': return sqlShow(n.a) + (n.neg ? ' NOT' : '') + ' LIKE ' + sqlShow(n.b);
+        case 'in': return sqlShow(n.a) + (n.neg ? ' NOT' : '') + ' IN (' + n.list.map(sqlShow).join(', ') + ')';
+        case 'isnull': return sqlShow(n.a) + ' IS ' + (n.neg ? 'NOT ' : '') + 'NULL';
+        case 'not': return 'NOT ' + wrap(n.a, ['and', 'or']);
+        case 'and': return wrap(n.a, ['or']) + ' AND ' + wrap(n.b, ['or']);
+        case 'or': return sqlShow(n.a) + ' OR ' + sqlShow(n.b);
+      }
+      return '?';
+    }
+    function sqlKids(n) { return [n.a, n.b, n.arg].concat(n.list || []).filter(Boolean); }
+    // Resolve names against the table. A double-quoted word that is not a
+    // column is taken as text, the way SQLite reads it.
+    function sqlBind(n, cols, extra) {
+      if (!n) { return; }
+      var known = function (name) { return cols.indexOf(name) >= 0 || (!!extra && extra.indexOf(name) >= 0); };
+      if (n.k === 'qid') {
+        if (known(n.name.toLowerCase())) { n.k = 'col'; n.name = n.name.toLowerCase(); } else { n.k = 'lit'; n.v = n.name; }
+        return;
+      }
+      if (n.k === 'col' && !known(n.name)) { throw new Error('no such column: ' + n.name + ' — columns are ' + cols.join(', ')); }
+      if (n.k === 'fn') {
+        if (!SQL_AGG[n.name] && !SQL_FN[n.name]) { throw new Error('no such function: ' + n.name); }
+        if (n.arg.k === 'star' && n.name !== 'count') { throw new Error(n.name + '(*) is not supported — only count(*)'); }
+      }
+      sqlKids(n).forEach(function (c) { sqlBind(c, cols, extra); });
+    }
+    function sqlHasAgg(n) { return !!n && ((n.k === 'fn' && !!SQL_AGG[n.name]) || sqlKids(n).some(sqlHasAgg)); }
+    // In a grouped query, the first table column used outside an aggregate
+    // that is not one of the grouping expressions.
+    function sqlLoose(n, keys, cols) {
+      if (!n || keys.indexOf(sqlShow(n)) >= 0 || (n.k === 'fn' && SQL_AGG[n.name])) { return ''; }
+      if (n.k === 'col') { return cols.indexOf(n.name) >= 0 ? n.name : ''; }
+      var kids = sqlKids(n);
+      for (var i = 0; i < kids.length; i++) { var x = sqlLoose(kids[i], keys, cols); if (x) { return x; } }
+      return '';
+    }
+    // Numbers compare as numbers, text without regard to case.
+    function sqlCompare(a, b) {
+      if (typeof a !== 'number' || typeof b !== 'number') {
+        var na = Number(a), nb = Number(b);
+        if (typeof a === typeof b || a === '' || b === '' || isNaN(na) || isNaN(nb)) {
+          var x = String(a).toLowerCase(), y = String(b).toLowerCase();
+          return x < y ? -1 : x > y ? 1 : 0;
+        }
+        a = na; b = nb;
+      }
+      return a < b ? -1 : a > b ? 1 : 0;
+    }
+    function sqlLike(s, pat) {
+      var re = String(pat).replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/%/g, '[\\s\\S]*').replace(/_/g, '[\\s\\S]');
+      return new RegExp('^' + re + '$', 'i').test(String(s));
+    }
+    function sqlTruth(v) { return v === null ? null : !!v; }
+    // row: the current row (the first row of a group). group: the rows an
+    // aggregate ranges over. out: output values by label, for aliases.
+    function sqlEval(n, row, group, out) {
+      var ev = function (x) { return sqlEval(x, row, group, out); }, a, b;
+      switch (n.k) {
+        case 'lit': return n.v;
+        case 'col': return row && n.name in row ? row[n.name] : (out && n.name in out ? out[n.name] : null);
+        case 'fn': {
+          if (!SQL_AGG[n.name]) {
+            a = ev(n.arg);
+            if (a === null) { return null; }
+            return n.name === 'lower' ? String(a).toLowerCase() : n.name === 'upper' ? String(a).toUpperCase() : Array.from(String(a)).length;
+          }
+          var rows = group || [];
+          if (n.arg.k === 'star') { return rows.length; }
+          var vals = rows.map(function (r) { return sqlEval(n.arg, r, null, null); }).filter(function (v) { return v !== null; });
+          if (n.name === 'count') { return vals.length; }
+          if (!vals.length) { return null; }
+          if (n.name === 'min' || n.name === 'max') {
+            return vals.reduce(function (m, v) { var c = sqlCompare(v, m); return (n.name === 'min' ? c < 0 : c > 0) ? v : m; });
+          }
+          var sum = vals.reduce(function (s, v) { return s + Number(v); }, 0);
+          if (isNaN(sum)) { throw new Error(n.name + '() needs numbers: ' + sqlShow(n.arg)); }
+          return n.name === 'sum' ? sum : Math.round(sum / vals.length * 100) / 100;
+        }
+        case 'cmp': {
+          a = ev(n.a); b = ev(n.b);
+          if (a === null || b === null) { return null; }
+          var c = sqlCompare(a, b);
+          return n.op === '=' ? c === 0 : n.op === '!=' ? c !== 0 : n.op === '<' ? c < 0 : n.op === '<=' ? c <= 0 : n.op === '>' ? c > 0 : c >= 0;
+        }
+        case 'like': {
+          a = ev(n.a); b = ev(n.b);
+          if (a === null || b === null) { return null; }
+          return sqlLike(a, b) !== n.neg;
+        }
+        case 'in': {
+          a = ev(n.a);
+          if (a === null) { return null; }
+          return n.list.some(function (x) { var v = ev(x); return v !== null && sqlCompare(a, v) === 0; }) !== n.neg;
+        }
+        case 'isnull': return (ev(n.a) === null) !== n.neg;
+        case 'not': a = sqlTruth(ev(n.a)); return a === null ? null : !a;
+        case 'and': a = sqlTruth(ev(n.a)); b = sqlTruth(ev(n.b)); return (a === false || b === false) ? false : (a === null || b === null) ? null : true;
+        case 'or': a = sqlTruth(ev(n.a)); b = sqlTruth(ev(n.b)); return (a === true || b === true) ? true : (a === null || b === null) ? null : false;
+      }
+      return null;
+    }
+    // Runs a parsed query. Returns { cols, rows } or, for EXPLAIN, { plan }.
+    function sqlRun(q, tables) {
+      var names = Object.keys(tables);
+      if (q.kind === 'show') {
+        return { cols: ['table', 'rows', 'columns'], rows: names.map(function (t) { return [t, tables[t].rows.length, tables[t].cols.join(', ')]; }) };
+      }
+      var t = tables[q.table];
+      if (!t) { throw new Error('no such table: ' + q.table + ' — tables are ' + names.join(', ')); }
+      if (q.kind === 'describe') {
+        return { cols: ['column', 'type'], rows: t.cols.map(function (c) {
+          return [c, t.rows.some(function (r) { return typeof r[c] === 'number'; }) ? 'number' : 'text'];
+        }) };
+      }
+      var items = [];
+      q.items.forEach(function (it) {
+        if (it.star) { t.cols.forEach(function (c) { items.push({ e: { k: 'col', name: c }, label: c }); }); return; }
+        sqlBind(it.e, t.cols, null);
+        items.push({ e: it.e, label: it.alias || sqlShow(it.e) });
+      });
+      var labels = items.map(function (it) { return it.label; }), group = q.group || [], order = q.order || [];
+      sqlBind(q.where, t.cols, null);
+      group.forEach(function (g) { sqlBind(g, t.cols, null); });
+      order.forEach(function (o) {
+        sqlBind(o.e, t.cols, labels);
+        if (o.e.k === 'lit' && typeof o.e.v === 'number' && (o.e.v < 1 || o.e.v > items.length || o.e.v % 1)) {
+          throw new Error('ORDER BY position ' + o.e.v + ' is not in the select list');
+        }
+      });
+      if (sqlHasAgg(q.where)) { throw new Error('aggregates are not allowed in WHERE'); }
+      if (group.some(sqlHasAgg)) { throw new Error('aggregates are not allowed in GROUP BY'); }
+      var grouped = !!q.group || items.some(function (it) { return sqlHasAgg(it.e); }) || order.some(function (o) { return sqlHasAgg(o.e); });
+      if (grouped) {
+        var keys = group.map(sqlShow);
+        items.map(function (it) { return it.e; }).concat(order.map(function (o) { return o.e; })).forEach(function (e) {
+          var loose = sqlLoose(e, keys, t.cols);
+          if (loose) { throw new Error('column ' + loose + ' must appear in GROUP BY or inside an aggregate'); }
+        });
+      }
+
+      var plan = ['SeqScan ' + q.table + '  (' + t.rows.length + ' rows)'];
+      if (q.where) { plan.push('Filter ' + sqlShow(q.where)); }
+      if (grouped) { plan.push(group.length ? 'HashAggregate by ' + group.map(sqlShow).join(', ') : 'Aggregate'); }
+      plan.push('Project ' + labels.join(', '));
+      if (q.distinct) { plan.push('Distinct'); }
+      if (order.length) { plan.push('Sort ' + order.map(function (o) { return sqlShow(o.e) + (o.desc ? ' DESC' : ''); }).join(', ')); }
+      if (q.limit != null) { plan.push('Limit ' + q.limit); }
+      if (q.explain) { return { plan: plan }; }
+
+      var rows = t.rows.filter(function (r) { return !q.where || sqlTruth(sqlEval(q.where, r, null, null)) === true; });
+      var units;
+      if (grouped) {
+        var byKey = {}, seenKeys = [];
+        rows.forEach(function (r) {
+          var key = JSON.stringify(group.map(function (g) { return sqlEval(g, r, null, null); }));
+          if (!byKey[key]) { byKey[key] = []; seenKeys.push(key); }
+          byKey[key].push(r);
+        });
+        // An aggregate over nothing still answers with one row.
+        if (!group.length && !seenKeys.length) { byKey[''] = []; seenKeys.push(''); }
+        units = seenKeys.map(function (k) { return { row: byKey[k][0] || null, group: byKey[k] }; });
+      } else {
+        units = rows.map(function (r) { return { row: r, group: null }; });
+      }
+      var recs = units.map(function (u) {
+        var vals = items.map(function (it) { return sqlEval(it.e, u.row, u.group, null); }), out = {};
+        items.forEach(function (it, i) { out[it.label] = vals[i]; });
+        return { vals: vals, out: out, row: u.row, group: u.group };
+      });
+      if (q.distinct) {
+        var seen = {};
+        recs = recs.filter(function (r) { var k = JSON.stringify(r.vals); if (seen[k]) { return false; } seen[k] = true; return true; });
+      }
+      if (order.length) {
+        var keyOf = function (rec, o) {
+          return (o.e.k === 'lit' && typeof o.e.v === 'number') ? rec.vals[o.e.v - 1] : sqlEval(o.e, rec.row, rec.group, rec.out);
+        };
+        // NULLs sort as the largest value: last ascending, first descending.
+        recs.sort(function (x, y) {
+          for (var i = 0; i < order.length; i++) {
+            var a = keyOf(x, order[i]), b = keyOf(y, order[i]);
+            var c = (a === null || b === null) ? (a === b ? 0 : a === null ? 1 : -1) : sqlCompare(a, b);
+            if (c) { return order[i].desc ? -c : c; }
+          }
+          return 0;
+        });
+      }
+      if (q.limit != null) { recs = recs.slice(0, q.limit); }
+      return { cols: labels, rows: recs.map(function (r) { return r.vals; }) };
+    }
+    function sqlPlan(plan) {
+      return plan.slice().reverse().map(function (l, i) {
+        return (i ? ' '.repeat((i - 1) * 3) + STYLE.border + '└─ ' + RESET : '') + l;
+      }).join('\n') + '\n';
+    }
+    // A grid when it fits the terminal; otherwise one block per row, so long
+    // text wraps instead of running off the edge.
+    function sqlTable(res, width) {
+      var cell = function (v) { return v === null ? 'NULL' : String(v); };
+      var pad = function (s, n, right) { var gap = ' '.repeat(Math.max(0, n - strWidth(s))); return right ? gap + s : s + gap; };
+      var dim = function (v, s) { return v === null ? DIM + s + RESET : s; };
+      var bar = STYLE.border + ' │ ' + RESET, n = res.rows.length;
+      var count = DIM + '(' + n + ' row' + (n === 1 ? '' : 's') + ')' + RESET;
+      var w = res.cols.map(function (c, i) {
+        return res.rows.reduce(function (m, r) { return Math.max(m, strWidth(cell(r[i]))); }, strWidth(c));
+      });
+      var total = w.reduce(function (s, x) { return s + x; }, 0) + 3 * (w.length - 1) + 1;
+      if (total <= width || !n) {
+        var lines = [' ' + res.cols.map(function (c, i) { return BOLD + pad(c, w[i]) + RESET; }).join(bar)];
+        lines.push(STYLE.border + w.map(function (x, i) { return '─'.repeat(x + (i === w.length - 1 ? 1 : 2)); }).join('┼') + RESET);
+        res.rows.forEach(function (r) {
+          lines.push((' ' + r.map(function (v, i) { return dim(v, pad(cell(v), w[i], typeof v === 'number')); }).join(bar)).replace(/\s+$/, ''));
+        });
+        return lines.concat([count]).join('\n') + '\n';
+      }
+      var kw = res.cols.reduce(function (m, c) { return Math.max(m, strWidth(c)); }, 0), out = [];
+      res.rows.forEach(function (r, k) {
+        var tag = '─[ row ' + (k + 1) + ' ]';
+        out.push(STYLE.border + tag + '─'.repeat(Math.max(2, Math.min(width, 48) - tag.length)) + RESET);
+        r.forEach(function (v, i) {
+          wrapText(cell(v), Math.max(8, width - kw - 3)).forEach(function (l, j) {
+            out.push((j ? ' '.repeat(kw) : BOLD + pad(res.cols[i], kw) + RESET) + bar + dim(v, l));
+          });
+        });
+      });
+      return out.concat([count]).join('\n') + '\n';
+    }
+    function sqlUsage(tables) {
+      var names = Object.keys(tables), w = names.reduce(function (m, t) { return Math.max(m, t.length); }, 0);
+      var out = ['usage: sql <query>', '', BOLD + STYLE.heading + 'tables' + RESET];
+      names.forEach(function (t) { out.push('  ' + BOLD + t + RESET + ' '.repeat(w - t.length + 2) + STYLE.bullet + tables[t].cols.join(', ') + RESET); });
+      out.push('', BOLD + STYLE.heading + 'try' + RESET,
+        '  sql select * from projects',
+        '  sql select category, count(*) from skills group by category',
+        "  sql select name, text from highlights where text like '%raft%'",
+        '  sql explain select * from projects order by stars desc limit 1',
+        '', STYLE.bullet + 'man sql has the grammar.' + RESET);
+      return out.join('\n') + '\n';
+    }
 
     function pager(ctx, text) {
       var tui = ctx.term.takeOver(), lines = text.split('\n'), top = 0, shown = 0;
       var draw = function () {
         tui.clear();
         var cols = Math.max(1, tui.cols), h = Math.max(1, tui.rows - 1), all = [];
-        lines.forEach(function (l) { all.push.apply(all, wrapLine(l, cols)); });
+        // Lines that fit are shown as they are, so tables keep their columns.
+        lines.forEach(function (l) { all.push.apply(all, strWidth(stripAnsi(l)) <= cols ? [l] : wrapLine(l, cols)); });
         var total = all.length, last = Math.max(0, total - h);
         top = Math.min(top, last);
         var view = all.slice(top, top + h);
@@ -979,18 +1606,28 @@ Last update: Thu Dec 24 2026</pre></noscript>
     }
 
     var COMMANDS = [
-      { name: 'ls', description: 'list directory contents: ls [dir]', run: function (ctx, argv) {
-        var p = argv[1] || '.', entries = ctx.listDir(p);
-        if (!entries) { ctx.stdout.print('ls: ' + p + ': not a directory'); return; }
-        if (!entries.length) { ctx.stdout.print('(empty)'); return; }
-        entries.forEach(function (e) { ctx.stdout.print('  ' + (e.dir ? STYLE.dir + e.name + '/' + RESET : e.name)); });
-      } },
+      { name: 'ls', description: 'list directory contents: ls [-l] [path]',
+        more: ['-l  long listing: mode, owner, size, name'],
+        run: function (ctx, argv) {
+          var o = parseFlags(argv, 'la'), p = o.rest[0] || '.', entries = ctx.listDir(p);
+          if (o.bad) { ctx.err('ls: unknown option ' + o.bad); return; }
+          if (!entries) { ctx.err('ls: ' + p + ': no such file or directory'); return; }
+          if (!entries.length) { ctx.stdout.print('(empty)'); return; }
+          var label = function (e) { return e.dir ? STYLE.dir + e.name + '/' + RESET : e.name; };
+          var size = function (e) { return e.dir ? '-' : e.size < 1000 ? String(e.size) : (e.size / 1024).toFixed(1) + 'K'; };
+          entries.forEach(function (e) {
+            ctx.stdout.print(o.flags.l ? e.mode + '  yzhao  ' + ('     ' + size(e)).slice(-5) + '  ' + label(e) : '  ' + label(e));
+          });
+        } },
       { name: 'cat', description: 'print documents: cat <path> [path...]', run: function (ctx, argv) {
         var files = argv.slice(1);
-        if (!files.length) { ctx.stdout.print('usage: cat <path> [path...]'); return; }
+        if (!files.length) {
+          if (ctx.stdin) { ctx.stdout.write(ctx.stdin); } else { ctx.err('usage: cat <path> [path...]'); }
+          return;
+        }
         files.forEach(function (f) {
           var t = docText(ctx, f);
-          if (t === null) { ctx.stdout.print('cat: ' + f + ': no such file'); return; }
+          if (t === null) { ctx.err('cat: ' + unreadable(ctx, f)); return; }
           ctx.stdout.write(t);
         });
       } },
@@ -1000,15 +1637,77 @@ Last update: Thu Dec 24 2026</pre></noscript>
       } },
       { name: 'tail', description: 'last lines: tail [-n N | -N] [path...]', run: function (ctx, argv) {
         var o = parseN(argv), ins = inputs(ctx, o.files, 'tail'), many = ins.length > 1;
-        ins.forEach(function (i) { if (many) { ctx.stdout.print('==> ' + i.name + ' <=='); } ctx.stdout.write(fromLines(toLines(i.text).slice(-o.n))); });
+        ins.forEach(function (i) { if (many) { ctx.stdout.print('==> ' + i.name + ' <=='); } ctx.stdout.write(fromLines(o.n ? toLines(i.text).slice(-o.n) : [])); });
       } },
-      { name: 'grep', description: 'lines matching a pattern: grep <pattern> [path...]', run: function (ctx, argv) {
-        var args = argv.slice(1).filter(function (a) { return a.indexOf('-') !== 0; }), pat = args[0];
-        if (!pat) { ctx.stdout.print('usage: grep <pattern> [path...]'); return; }
-        var re; try { re = new RegExp(pat); } catch (e) { re = new RegExp(pat.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')); }
-        var ins = inputs(ctx, args.slice(1), 'grep'), many = ins.length > 1, hits = [];
-        ins.forEach(function (i) { i.text.split('\n').forEach(function (l) { if (re.test(stripAnsi(l))) { hits.push(many ? i.name + ':' + l : l); } }); });
-        if (hits.length) { ctx.stdout.print(hits.join('\n')); }
+      { name: 'grep', description: 'lines matching a pattern: grep [-ivnc] <pattern> [path...]',
+        more: ['-i  ignore case', '-v  keep the lines that do not match', '-n  prefix line numbers', '-c  print only the count',
+               'The pattern is a regular expression.'],
+        run: function (ctx, argv) {
+          var o = parseFlags(argv, 'ivnc'), pat = o.rest[0];
+          if (o.bad) { ctx.err('grep: unknown option ' + o.bad); return; }
+          if (!pat) { ctx.err('usage: grep [-ivnc] <pattern> [path...]'); return; }
+          var fl = o.flags.i ? 'i' : '', re;
+          try { re = new RegExp(pat, fl); } catch (e) { re = new RegExp(pat.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), fl); }
+          var ins = inputs(ctx, o.rest.slice(1), 'grep'), many = ins.length > 1, out = [], total = 0;
+          ins.forEach(function (i) {
+            var hits = 0, tag = many ? i.name + ':' : '';
+            toLines(i.text).forEach(function (l, k) {
+              if (re.test(stripAnsi(l)) === !!o.flags.v) { return; }
+              hits++;
+              if (!o.flags.c) { out.push(tag + (o.flags.n ? (k + 1) + ':' : '') + l); }
+            });
+            if (o.flags.c) { out.push(tag + hits); }
+            total += hits;
+          });
+          if (out.length) { ctx.stdout.print(out.join('\n')); }
+          if (!total) { ctx.status = 1; }
+        } },
+      { name: 'sort', description: 'sort lines: sort [-rnu] [path...]',
+        more: ['-r  reverse', '-n  compare as numbers', '-u  drop duplicate lines'],
+        run: function (ctx, argv) {
+          var o = parseFlags(argv, 'rnu'), lines = [];
+          if (o.bad) { ctx.err('sort: unknown option ' + o.bad); return; }
+          inputs(ctx, o.rest, 'sort').forEach(function (i) { lines.push.apply(lines, toLines(i.text)); });
+          var key = function (l) { return stripAnsi(l).trim(); };
+          lines.sort(function (a, b) {
+            var x = key(a), y = key(b);
+            if (o.flags.n) { return (parseFloat(x) || 0) - (parseFloat(y) || 0); }
+            return x.toLowerCase() < y.toLowerCase() ? -1 : x.toLowerCase() > y.toLowerCase() ? 1 : 0;
+          });
+          if (o.flags.u) { lines = lines.filter(function (l, k) { return !k || key(l) !== key(lines[k - 1]); }); }
+          if (o.flags.r) { lines.reverse(); }
+          ctx.stdout.write(fromLines(lines));
+        } },
+      { name: 'uniq', description: 'collapse repeated lines: uniq [-c] [path...]',
+        more: ['-c  prefix each line with how often it repeated', 'Only neighbours collapse — sort first.'],
+        run: function (ctx, argv) {
+          var o = parseFlags(argv, 'c'), runs = [];
+          if (o.bad) { ctx.err('uniq: unknown option ' + o.bad); return; }
+          inputs(ctx, o.rest, 'uniq').forEach(function (i) {
+            toLines(i.text).forEach(function (l) {
+              var last = runs[runs.length - 1];
+              if (last && stripAnsi(last.line) === stripAnsi(l)) { last.n++; } else { runs.push({ line: l, n: 1 }); }
+            });
+          });
+          ctx.stdout.write(fromLines(runs.map(function (r) { return o.flags.c ? ('    ' + r.n).slice(-4) + ' ' + r.line : r.line; })));
+        } },
+      { name: 'wc', description: 'count lines, words and bytes: wc [-lwc] [path...]', run: function (ctx, argv) {
+        var o = parseFlags(argv, 'lwc'), any = o.flags.l || o.flags.w || o.flags.c, sum = [0, 0, 0];
+        if (o.bad) { ctx.err('wc: unknown option ' + o.bad); return; }
+        var row = function (n, name) {
+          var out = [];
+          if (!any || o.flags.l) { out.push(String(n[0])); }
+          if (!any || o.flags.w) { out.push(String(n[1])); }
+          if (!any || o.flags.c) { out.push(String(n[2])); }
+          ctx.stdout.print(out.concat(name ? [name] : []).join('\t'));
+        };
+        var ins = inputs(ctx, o.rest, 'wc');
+        ins.forEach(function (i) {
+          var s = stripAnsi(i.text), n = [(s.match(/\n/g) || []).length, s.trim().split(/\s+/).filter(Boolean).length, byteLength(s)];
+          n.forEach(function (x, k) { sum[k] += x; });
+          row(n, i.name);
+        });
+        if (ins.length > 1) { row(sum, 'total'); }
       } },
       { name: 'find', description: 'walk the FS: find [path...] [-name GLOB] [-type f|d]', run: function (ctx, argv) {
         var starts = [], name = null, type = null;
@@ -1027,7 +1726,7 @@ Last update: Thu Dec 24 2026</pre></noscript>
         };
         starts.forEach(function (s) {
           var p = resolvePath(s, ctx.cwd), isDir = isDirPath(p, ctx);
-          if (!isDir && !isFilePath(p, ctx)) { ctx.stdout.print('find: ' + s + ': no such file or directory'); return; }
+          if (!isDir && !isFilePath(p, ctx)) { ctx.err('find: ' + s + ': no such file or directory'); return; }
           var disp = s.replace(/\/+$/, '') || '/';
           keep(disp, isDir);
           if (isDir) { var items = []; walk(p, disp, ctx, items); items.forEach(function (it) { keep(it.disp, it.dir); }); }
@@ -1036,7 +1735,7 @@ Last update: Thu Dec 24 2026</pre></noscript>
       } },
       { name: 'tree', description: 'draw the FS as a tree: tree [path]', run: function (ctx, argv) {
         var s = argv[1] || '.', p = resolvePath(s, ctx.cwd);
-        if (!isDirPath(p, ctx)) { ctx.stdout.print('tree: ' + s + ': not a directory'); return; }
+        if (!isDirPath(p, ctx)) { ctx.err('tree: ' + s + ': not a directory'); return; }
         var lines = [s.replace(/\/+$/, '') || '/'], count = { dirs: 0, files: 0 };
         var rec = function (path, prefix) {
           var entries = dirEntries(path, ctx);
@@ -1053,24 +1752,69 @@ Last update: Thu Dec 24 2026</pre></noscript>
       } },
       { name: 'more', description: 'page a document or stdin: more [path]', run: function (ctx, argv) {
         var p = argv[1], text = null;
-        if (p) { text = docText(ctx, p); if (text === null) { ctx.stdout.print('more: ' + p + ': no such file'); return; } }
+        if (p) { text = docText(ctx, p); if (text === null) { ctx.err('more: ' + unreadable(ctx, p)); return; } }
         else if (ctx.stdin) { text = ctx.stdin; }
-        if (text === null) { ctx.stdout.print('usage: more [path]'); return; }
+        if (text === null) { ctx.err('usage: more [path]'); return; }
         if (!ctx.tty) { ctx.stdout.write(text); return; }
         return pager(ctx, text);
       } },
+      { name: 'sql', description: 'query the résumé as tables: sql <query>',
+        more: ['SELECT [DISTINCT] columns FROM table [WHERE condition]',
+               '  [GROUP BY columns] [ORDER BY columns [DESC]] [LIMIT n]',
+               'Conditions: = != < <= > >=, LIKE, IN (...), IS NULL, AND, OR, NOT.',
+               'Functions: count sum avg min max, lower upper length.',
+               'Also: SHOW TABLES, DESCRIBE <table>, EXPLAIN <query>.',
+               'Text compares without regard to case. The rows are parsed from',
+               'the pages of this site, so the two never disagree.'],
+        run: function (ctx, argv) {
+          var src = ctx.raw.replace(/^\s*\S+\s*/, '').trim(), tables = sqlTables(ctx.store), res;
+          if (src.length > 1 && (src[0] === '"' || src[0] === "'") && src[src.length - 1] === src[0]) { src = src.slice(1, -1).trim(); }
+          if (!src) { ctx.stdout.write(sqlUsage(tables)); return; }
+          try { res = sqlRun(sqlParse(src), tables); } catch (e) { ctx.err('sql: ' + e.message); return; }
+          ctx.stdout.write(res.plan ? sqlPlan(res.plan) : sqlTable(res, ctx.term.cols));
+        } },
+      { name: 'open', description: 'open a link or a page: open <target>',
+        more: ['Links open in a new tab: ' + Object.keys(LINKS).join(', ') + '.', 'A page name opens that page here.'],
+        run: function (ctx, argv) {
+          var t = (argv[1] || '').toLowerCase(), names = Object.keys(LINKS);
+          if (!t) { ctx.err('usage: open <target> — one of ' + names.join(', ')); return; }
+          if (Object.prototype.hasOwnProperty.call(LINKS, t)) {
+            var url = resolveHref(LINKS[t]);
+            window.open(url, '_blank', 'noopener');
+            ctx.stdout.print('opening ' + osc8(url, url));
+            return;
+          }
+          var page = ctx.store.get(t), cmd = page && ctx.resolve(page.slug);
+          if (cmd) { return cmd.run(ctx, [page.slug]); }
+          ctx.err('open: ' + argv[1] + ': unknown target — one of ' + names.join(', '));
+        } },
+      { name: 'man', description: 'explain a command: man <command>', run: function (ctx, argv) {
+        if (!argv[1]) { ctx.err('What manual page do you want? Try man grep, or help.'); return; }
+        var c = ctx.resolve(argv[1]);
+        if (!c) { ctx.err('man: no entry for ' + argv[1]); return; }
+        ctx.stdout.write(manual(c));
+      } },
+      { name: 'which', description: 'say where a command lives: which <command...>', run: function (ctx, argv) {
+        if (argv.length < 2) { ctx.err('usage: which <command...>'); return; }
+        argv.slice(1).forEach(function (n) {
+          var c = ctx.resolve(n);
+          if (!c) { ctx.err('which: no ' + n + ' in /bin'); return; }
+          ctx.stdout.print(c.builtin ? n + ': shell builtin' : whereIs(c));
+        });
+      } },
+      { name: 'echo', description: 'print its arguments: echo [text...]', run: function (ctx, argv) { ctx.stdout.print(argv.slice(1).join(' ')); } },
+      { name: 'date', description: 'print the date and time, in your time zone', run: function (ctx) { ctx.stdout.print(new Date().toString()); } },
+      { name: 'history', description: 'list the commands you have typed: history [-c]', builtin: true,
+        more: ['-c  forget them', 'Kept in this browser between visits; nothing is sent anywhere.'],
+        run: function (ctx, argv) {
+          if (argv[1] === '-c') { ctx.history.length = 0; saveHistory(ctx.history); return; }
+          ctx.stdout.write(fromLines(ctx.history.map(function (h, i) { return ('    ' + (i + 1)).slice(-4) + '  ' + h; })));
+        } },
       { name: 'cd', description: 'change directory: cd <dir>', builtin: true, run: function (ctx, argv) {
-        var err = ctx.chdir(argv[1] || '/'); if (err) { ctx.stdout.print('cd: ' + err); }
+        var err = ctx.chdir(argv[1] || '/'); if (err) { ctx.err('cd: ' + err); }
       } },
       { name: 'pwd', description: 'print the working directory', builtin: true, run: function (ctx) {
         ctx.stdout.print(ctx.cwd === '' ? '/' : '/' + ctx.cwd);
-      } },
-      { name: 'wc', description: 'count lines/words/bytes from stdin: wc [-lwc]', run: function (ctx, argv) {
-        var s = ctx.stdin, flag = argv.slice(1).filter(function (a) { return /^-[lwc]+$/.test(a); })[0];
-        var want = function (c) { return !flag || flag.indexOf(c) >= 0; };
-        var l = (s.match(/\n/g) || []).length, w = s.trim().split(/\s+/).filter(Boolean).length, out = [];
-        if (want('l')) { out.push(String(l)); } if (want('w')) { out.push(String(w)); } if (want('c')) { out.push(String(s.length)); }
-        ctx.stdout.print(out.join('\t'));
       } },
       { name: 'clear', description: 'clear the screen', run: function (ctx) { ctx.term.clear(); } },
       { name: 'exit', description: 'return to the home page (same as Ctrl-D on an empty line)', run: function (ctx) {
@@ -1084,7 +1828,11 @@ Last update: Thu Dec 24 2026</pre></noscript>
     // Boot.
     // ------------------------------------------------------------------
     var host = document.getElementById('term-host'), screen = document.getElementById('term-screen');
-    var hashCmd = function () { return location.hash.replace(/^#/, '').trim(); };
+    var hashCmd = function () {
+      var h = location.hash.replace(/^#/, '');
+      try { h = decodeURIComponent(h); } catch (e) { /* keep the raw text */ }
+      return h.trim();
+    };
     var initial = hashCmd() || 'index';
     var shell;
     var term = new Term(screen, function (slug) {
